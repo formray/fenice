@@ -43,7 +43,7 @@ The AI Builder reads this file at runtime. `trimConventions` in `src/services/bu
 ## Constraints
 
 - **Builder safety stays in place.** A person approves the plan before any code is generated, and `src/services/builder/scope-policy.ts` limits which paths and patterns it may write. Don't loosen either to make a job pass.
-- **A Builder job acts for real.** It spends Anthropic credit and pushes a branch and opens a PR on `origin`; without `GITHUB_TOKEN` it uses the token of the logged-in `gh`. With `integrationMode: 'direct'` it commits to the checked-out branch, skipping hooks. Don't start one as a test without asking; `dryRun` commits and publishes nothing but still spends credit.
+- **A Builder job acts for real.** It spends Anthropic credit, pushes a branch and opens a PR on `origin`. Never start one, not even as a test, unless Giuseppe asks; `dryRun` publishes nothing but still spends credit.
 - **Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in every shared environment.** The server creates that admin at every start if missing.
 - **Client types are copied by hand** from the server schemas (`client/src/types/`): change both together.
 
