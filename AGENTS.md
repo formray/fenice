@@ -1,151 +1,90 @@
-# AGENTS.md — Machine-Readable Instructions for AI Coding Agents
+# AGENTS.md
+
+How an outside agent uses a running FENICE API. To change FENICE's own code, read [CLAUDE.md](CLAUDE.md) instead.
 
 ## Discovery
 
-FENICE exposes structured metadata for AI agents via two discovery mechanisms:
+The live specification is always more complete than this file.
 
-### MCP Endpoint
-```
-GET /api/v1/mcp
-```
-Returns an MCP-compatible manifest describing available tools, resources, and instructions. This is the primary discovery mechanism for AI agents using the Model Context Protocol.
+| Endpoint | Returns |
+| --- | --- |
+| `GET /openapi` | OpenAPI 3.1 JSON: every REST endpoint with its schemas |
+| `GET /docs/llm` | The same API as Markdown, for LLMs |
+| `GET /docs` | Interactive documentation |
+| `GET /api/v1/mcp` | MCP manifest: tools, resources, how to connect |
 
-### OpenAPI Specification
-```
-GET /openapi
-```
-Returns the full OpenAPI 3.1 JSON specification. Use this for structured API exploration.
+None of them needs authentication. The MCP and WebSocket endpoints below are not in the OpenAPI document.
 
-### LLM Documentation
-```
-GET /docs/llm
-```
-Returns a Markdown-formatted API reference optimized for LLM consumption. Includes all endpoints, request/response schemas, and authentication requirements.
+## Authentication
 
-## Authentication Flow
+Send `Authorization: Bearer <accessToken>`.
 
-FENICE uses JWT Bearer token authentication. All `/api/v1/users/*` endpoints require authentication.
+1. `POST /api/v1/auth/signup` with `email`, `username`, `fullName`, `password` (8 characters or more), or `POST /api/v1/auth/login` with `email`, `password`. Login requires a verified email.
+2. Read `tokens.accessToken` and `tokens.refreshToken` from the response.
+3. When the access token expires (HTTP 401), `POST /api/v1/auth/refresh` with `refreshToken`. The new pair is at the top level of the response, not under `tokens`. Store both: the previous refresh token stops working.
+4. `POST /api/v1/auth/logout` invalidates the refresh token.
 
-### Step 1: Obtain Tokens
-```http
-POST /api/v1/auth/signup
-Content-Type: application/json
+Roles, from highest to lowest: `superAdmin`, `admin`, `employee`, `agent`, `client`, `vendor`, `user`. An endpoint that asks for a role also accepts every higher one. New accounts are `user`; an operator assigns the others.
 
-{
-  "email": "agent@example.com",
-  "username": "agent",
-  "fullName": "AI Agent",
-  "password": "securepassword123"
-}
-```
+## REST endpoints
 
-Or login with existing credentials:
-```http
-POST /api/v1/auth/login
-Content-Type: application/json
+All paths start with `/api/v1`.
 
-{
-  "email": "agent@example.com",
-  "password": "securepassword123"
-}
-```
+| Method and path | Access |
+| --- | --- |
+| `GET /health`, `GET /health/detailed` | Public |
+| `POST /auth/signup`, `/auth/login`, `/auth/refresh` | Public |
+| `GET /auth/verify-email`, `POST /auth/request-password-reset`, `POST /auth/reset-password` | Public |
+| `POST /auth/logout` | Token |
+| `GET /users`, `GET /users/me`, `GET /users/{id}` | Token |
+| `DELETE /users/{id}` | `admin` |
+| `POST /upload/init`, `PUT /upload/{uploadId}/chunk/{index}`, `POST /upload/{uploadId}/complete`, `DELETE /upload/{uploadId}` | Token |
+| `GET /builder/jobs/{id}` | Token |
+| `GET /builder/jobs`, `POST /builder/generate`, `POST /builder/jobs/{id}/approve`, `POST /builder/jobs/{id}/reject` | `admin` |
+| `GET /agents` (active MCP sessions) | `admin` |
 
-Response includes `tokens.accessToken` and `tokens.refreshToken`.
+- **Lists** use cursors: pass `limit` (100 at most) and `cursor`, and read `pagination.hasNext` and `pagination.nextCursor`.
+- **Uploads** are chunked. `init` returns `uploadId`, `chunkSize` and `totalChunks`; send each chunk as `application/octet-stream`, with `index` starting at 0, then call `complete`.
 
-### Step 2: Use Access Token
-```http
-GET /api/v1/users/me
-Authorization: Bearer <accessToken>
-```
+## AI Builder
 
-### Step 3: Refresh When Expired
-```http
-POST /api/v1/auth/refresh
-Content-Type: application/json
+The Builder turns a prompt into a pull request on the FENICE repository. It is off unless the server sets `BUILDER_ENABLED=true`. When it is off, starting, approving or rejecting a job fails with `BUILDER_DISABLED`, over REST (503) and MCP alike; stored jobs stay readable.
 
-{
-  "refreshToken": "<refreshToken>"
-}
-```
+1. Start a job with `POST /builder/generate` or the MCP tool `create_endpoint` or `modify_endpoint`. You get a `jobId`.
+2. Poll the job until its status is `plan_ready`.
+3. **A person reviews the plan** and approves or rejects it. Don't approve a plan on their behalf. There is no MCP tool for approval.
+4. Poll until `completed` (`result.prUrl` is the pull request), `completed_draft` (the checks failed: a pull request is open but needs manual fixes) or `failed`. The Builder never merges.
 
-Access tokens expire after 15 minutes. Refresh tokens expire after 7 days.
+With `options.dryRun: true` the job generates code and diffs but opens no pull request. Real and dry-run jobs both spend the operator's LLM credit. Unknown options are rejected.
 
-## Available Endpoints
+## MCP
 
-| Method | Path                    | Auth | Description                        |
-| ------ | ----------------------- | ---- | ---------------------------------- |
-| GET    | /api/v1/health          | No   | Liveness check                     |
-| GET    | /api/v1/health/detailed | No   | Readiness check with dependencies  |
-| POST   | /api/v1/auth/signup     | No   | Register new user                  |
-| POST   | /api/v1/auth/login      | No   | Authenticate user                  |
-| POST   | /api/v1/auth/refresh    | No   | Refresh access token               |
-| GET    | /api/v1/users/me        | Yes  | Get current user profile           |
-| GET    | /api/v1/users/:id       | Yes  | Get user by ID                     |
-| PATCH  | /api/v1/users/:id       | Yes  | Update user profile                |
-| DELETE | /api/v1/users/:id       | Yes  | Delete user (admin/superAdmin only)|
-| GET    | /api/v1/mcp             | No   | MCP discovery manifest             |
-| GET    | /openapi                | No   | OpenAPI 3.1 JSON specification     |
-| GET    | /docs                   | No   | Scalar interactive API docs        |
-| GET    | /docs/llm               | No   | LLM-optimized Markdown docs        |
+JSON-RPC 2.0 over `POST /api/v1/mcp/rpc`, with a token of role `agent` or higher.
 
-## Error Format
+1. Call `initialize` with `protocolVersion: "2025-03-26"` and `clientInfo: { name, version }`. Optionally declare `agentRole`: `generator`, `reviewer`, `tester`, `monitor` or `generic`.
+2. Send the returned `sessionId` as the `Mcp-Session-Id` header on every later call. Idle sessions expire; on error `-32003`, call `initialize` again.
+3. Use `tools/list`, `tools/call`, `resources/list`, `resources/read` and `ping`.
 
-All errors follow a consistent JSON structure:
+| Role | Tools |
+| --- | --- |
+| `agent` | `list_endpoints`, `get_schema`, `check_health`, `list_agents`, `query_logs`, `builder_get_job`, `builder_list_jobs` |
+| `admin` | `create_endpoint`, `modify_endpoint`, `run_tests` |
+
+Protocol errors arrive in `error` with HTTP 200, and a failed tool in `result.isError`, so check both. Examples: [docs/MCP_QUICKSTART.md](docs/MCP_QUICKSTART.md).
+
+## WebSocket
+
+Both endpoints take the access token as the `token` query parameter.
+
+- `/api/v1/ws`: rooms and chat messages.
+- `/api/v1/world-ws`: live model of the API for the 3D client. Send `world.subscribe` to receive it.
+
+## Errors and limits
+
 ```json
-{
-  "error": {
-    "code": "NOT_FOUND",
-    "message": "User not found",
-    "requestId": "uuid-v4",
-    "details": [
-      { "field": "email", "message": "Invalid email" }
-    ]
-  }
-}
+{ "error": { "code": "NOT_FOUND", "message": "User not found", "requestId": "…" } }
 ```
 
-Error codes: `VALIDATION_ERROR`, `NOT_AUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `INTERNAL_ERROR`.
+Branch on `code`, not on `message`, and quote `requestId` when you report a problem. Requests that fail schema validation have a different body: status 400 with `{ "success": false, "error": { "name": "ZodError", "message": "…" } }`.
 
-## Testing Requirements
-
-When making code changes, agents must ensure:
-
-1. **All existing tests pass:** `npm run test`
-2. **Lint passes:** `npm run lint`
-3. **Type check passes:** `npm run typecheck`
-4. **Full validation:** `npm run validate` (runs all three above)
-5. **Coverage thresholds met:** 80% for lines, branches, functions, statements
-6. **TDD preferred:** Write or update tests alongside changes
-
-Test locations:
-- Unit tests: `tests/unit/`
-- Integration tests: `tests/integration/`
-- Property tests: `tests/properties/`
-
-## Code Conventions
-
-- ESM with `.js` extensions on all local imports
-- Zod schemas are the single source of truth for types, validation, and OpenAPI
-- Conventional Commits required for all commit messages
-- TypeScript strict mode with `exactOptionalPropertyTypes`
-- Adapter pattern for external service integrations
-
-## Development Tools
-
-```bash
-./setup.sh    # First-time setup (install deps, create .env)
-./dev.sh      # Start MongoDB + dev server
-./stop.sh     # Stop all services
-./reset.sh    # Full clean and reinstall
-```
-
-## Key Files for Context
-
-- `src/index.ts` — Main Hono app with all route mounts
-- `src/config/env.ts` — Environment variable schema (Zod-validated)
-- `src/schemas/` — All Zod schemas (validation + types + OpenAPI)
-- `src/routes/` — OpenAPI route definitions
-- `src/services/` — Business logic layer
-- `src/models/user.model.ts` — Mongoose User model
-- `src/adapters/` — Email, storage, messaging abstractions
-- `vitest.config.ts` — Test configuration with coverage thresholds
+Requests are rate limited, more strictly on authentication, uploads and Builder actions. Read `X-RateLimit-Remaining`, and after a 429 wait for the seconds given in `Retry-After`.

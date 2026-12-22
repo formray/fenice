@@ -1,3 +1,5 @@
+import { AppError } from '../../../utils/errors.js';
+import type { McpToolsCallResult } from '../../../schemas/mcp.schema.js';
 import type { ToolHandler } from '../types.js';
 
 /**
@@ -7,7 +9,8 @@ import type { ToolHandler } from '../types.js';
  * Mutating tools delegate to the existing two-phase BuilderService, which
  * preserves the human plan-approval gate. Agents trigger a job, get a jobId,
  * and follow it with builder_get_job. The plan never executes without a
- * human approving via POST /api/v1/builder/jobs/:id/approve.
+ * human approving via POST /api/v1/builder/jobs/:id/approve. The service also
+ * owns the BUILDER_ENABLED gate and option validation: tools only report them.
  */
 
 interface CreateEndpointArgs {
@@ -39,6 +42,25 @@ function requireBuilder(ctx: { getBuilderService?: () => unknown }): unknown {
     return null;
   }
   return ctx.getBuilderService();
+}
+
+function createJobError(err: unknown): McpToolsCallResult {
+  if (err instanceof AppError && err.code === 'BUILDER_DISABLED') {
+    return {
+      content: [
+        {
+          type: 'text',
+          text: 'BUILDER_DISABLED: the AI Builder is turned off on this server, so no job was created. An administrator has to enable it; retrying will not help.',
+        },
+      ],
+      isError: true,
+    };
+  }
+  const message = err instanceof Error ? err.message : 'Builder service error';
+  return {
+    content: [{ type: 'text', text: `Failed to create job: ${message}` }],
+    isError: true,
+  };
 }
 
 export const createEndpointTool: ToolHandler = {
@@ -88,12 +110,7 @@ export const createEndpointTool: ToolHandler = {
     } | null;
     if (!builder) {
       return {
-        content: [
-          {
-            type: 'text',
-            text: 'Builder service is not available — set BUILDER_ENABLED=true and configure ANTHROPIC_API_KEY + GITHUB_TOKEN.',
-          },
-        ],
+        content: [{ type: 'text', text: 'Builder service is not available' }],
         isError: true,
       };
     }
@@ -115,11 +132,7 @@ export const createEndpointTool: ToolHandler = {
         isError: false,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Builder service error';
-      return {
-        content: [{ type: 'text', text: `Failed to create job: ${message}` }],
-        isError: true,
-      };
+      return createJobError(err);
     }
   },
 };
@@ -195,11 +208,7 @@ export const modifyEndpointTool: ToolHandler = {
         isError: false,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Builder service error';
-      return {
-        content: [{ type: 'text', text: `Failed to create job: ${message}` }],
-        isError: true,
-      };
+      return createJobError(err);
     }
   },
 };

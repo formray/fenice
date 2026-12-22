@@ -1,5 +1,8 @@
 # Direct Integration Mode — Design Document
 
+> **Superseded (December 2026):** direct mode and rollback were removed. The Builder works only
+> through pull requests, as [ADR-003](../3d-world/adr/ADR-003-AI-Builder-Safety.md) says.
+
 **Date:** 2026-02-27
 **Status:** Approved
 **Author:** Giuseppe Albrizio + Claude Opus 4.6

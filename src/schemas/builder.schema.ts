@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+// 'committing' and 'rolled_back' are no longer written: they keep jobs stored before the
+// Builder became PR-only readable. The same goes for `commitHash` in the job result.
 export const BuilderJobStatusEnum = z.enum([
   'queued',
   'planning',
@@ -33,7 +35,6 @@ export const BuilderOptionsSchema = z
     includeModel: z.boolean().default(true),
     includeTests: z.boolean().default(true),
     taskType: TaskTypeEnum.optional(),
-    integrationMode: z.enum(['pr', 'direct']).default('pr'),
   })
   .strict();
 

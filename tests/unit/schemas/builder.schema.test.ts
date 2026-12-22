@@ -439,7 +439,7 @@ describe('BuilderPlanSchema with contextFiles and taskType (Task 2)', () => {
   });
 });
 
-describe('BuilderJobStatusEnum with committing and rolled_back', () => {
+describe('BuilderJobStatusEnum with statuses kept for stored jobs', () => {
   it('should accept committing status', () => {
     expect(() => BuilderJobStatusEnum.parse('committing')).not.toThrow();
   });
@@ -449,23 +449,17 @@ describe('BuilderJobStatusEnum with committing and rolled_back', () => {
   });
 });
 
-describe('BuilderOptionsSchema with integrationMode', () => {
-  it('should default integrationMode to pr', () => {
-    const result = BuilderOptionsSchema.parse({});
-    expect(result.integrationMode).toBe('pr');
+describe('BuilderOptionsSchema without integrationMode', () => {
+  it.each(['direct', 'pr'])('rejects integrationMode: %s', (integrationMode) => {
+    expect(BuilderOptionsSchema.safeParse({ integrationMode }).success).toBe(false);
   });
 
-  it('should accept direct integrationMode', () => {
-    const result = BuilderOptionsSchema.parse({ integrationMode: 'direct' });
-    expect(result.integrationMode).toBe('direct');
-  });
-
-  it('should reject invalid integrationMode', () => {
-    expect(() => BuilderOptionsSchema.parse({ integrationMode: 'yolo' })).toThrow();
+  it('does not add integrationMode to parsed options', () => {
+    expect(BuilderOptionsSchema.parse({})).not.toHaveProperty('integrationMode');
   });
 });
 
-describe('BuilderJobResultSchema with commitHash', () => {
+describe('BuilderJobResultSchema with commitHash (stored jobs)', () => {
   it('should accept commitHash field', () => {
     const result = BuilderJobResultSchema.parse({
       files: [],
