@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `PATCH /api/v1/users/:id` updates your own profile; updating another one requires the `admin` role.
-
 ### Added — Cosmos client login UI
 
 - New auth Zustand store (`stores/auth.store.ts`) with `localStorage` persistence (key `fenice.auth`), supporting `login`, `signup`, `logout`, token refresh, and a dev `pasteToken` backdoor that verifies the JWT against `/api/v1/users/me` before storing.
@@ -24,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 #### Tests
 
 - 12 new auth-store unit tests (login/signup/pasteToken happy + error paths, logout-on-network-fail tolerance, refresh success/failure/no-token, JWT expiry helpers). Total client tests: 270 / 23 files (was 258 / 22).
+
+### Changed
+
+- `PATCH /api/v1/users/:id` updates your own profile; updating another one requires the `admin` role.
 
 ### Added — M7 closing (mutating tools wired to builder, run_tests, ActivityBeam)
 
