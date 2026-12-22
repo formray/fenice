@@ -57,4 +57,4 @@ Nothing in the repo deploys. GitHub Actions only checks pushes and PRs to `main`
 - `docs/ARCHITECTURE.md`: design choices, middleware order, auth flow.
 - `docs/MCP_QUICKSTART.md`: MCP sessions, tools and roles.
 - `ROADMAP.md`: milestones and what comes next. `docs/plans/` and most of `docs/3d-world/` are history: the code wins.
-- `AGENTS.md` describes the API for outside agents and is partly out of date: check it against `/openapi`.
+- `AGENTS.md`: how outside agents use a running API. Update it when routes, roles or MCP tools change.
