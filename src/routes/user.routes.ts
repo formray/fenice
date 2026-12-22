@@ -45,7 +45,7 @@ const listUsersRoute = createRoute({
   method: 'get',
   path: '/users',
   tags: ['Users'],
-  summary: 'List users with pagination and filtering',
+  summary: 'List users with pagination and filtering (admin only)',
   security: [{ Bearer: [] }],
   request: {
     query: CursorPaginationSchema.extend(UserQuerySchema.shape),
@@ -67,6 +67,14 @@ const listUsersRoute = createRoute({
     },
     401: {
       description: 'Not authenticated',
+      content: {
+        'application/json': {
+          schema: ErrorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description: 'Forbidden — admin only',
       content: {
         'application/json': {
           schema: ErrorResponseSchema,
@@ -106,7 +114,7 @@ const getUserRoute = createRoute({
   method: 'get',
   path: '/users/{id}',
   tags: ['Users'],
-  summary: 'Get user by ID',
+  summary: 'Get your own profile by ID, or any profile as admin',
   security: [{ Bearer: [] }],
   request: {
     params: z.object({
@@ -124,6 +132,14 @@ const getUserRoute = createRoute({
     },
     401: {
       description: 'Not authenticated',
+      content: {
+        'application/json': {
+          schema: ErrorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description: 'Not your profile',
       content: {
         'application/json': {
           schema: ErrorResponseSchema,
@@ -251,13 +267,21 @@ const deleteUserRoute = createRoute({
   },
 });
 
+function requireSelfOrAdmin(id: string, userId: string, role: string): void {
+  const isAdmin = ['admin', 'superAdmin'].includes(role);
+  if (id !== userId && !isAdmin) {
+    throw new ForbiddenError('Insufficient permissions');
+  }
+}
+
 // --- Router ---
 
 export const userRouter = new OpenAPIHono<AuthEnv>();
 
 // NOTE: Auth middleware is applied in src/index.ts via app.use('/api/v1/users/*', authMiddleware)
 
-// RBAC: admin-only for delete operations
+// RBAC: admin-only for listing and deleting
+userRouter.get('/users', requireRole('admin'));
 userRouter.delete('/users/:id', requireRole('admin'));
 
 userRouter.openapi(listUsersRoute, async (c) => {
@@ -281,16 +305,14 @@ userRouter.openapi(getMeRoute, async (c) => {
 
 userRouter.openapi(getUserRoute, async (c) => {
   const { id } = c.req.valid('param');
+  requireSelfOrAdmin(id, c.get('userId'), c.get('role'));
   const user = await userService.findById(id);
   return c.json(serializeUser(user), 200);
 });
 
 userRouter.openapi(updateUserRoute, async (c) => {
   const { id } = c.req.valid('param');
-  const isAdmin = ['admin', 'superAdmin'].includes(c.get('role'));
-  if (id !== c.get('userId') && !isAdmin) {
-    throw new ForbiddenError('Insufficient permissions');
-  }
+  requireSelfOrAdmin(id, c.get('userId'), c.get('role'));
   const body = c.req.valid('json');
   const user = await userService.update(id, body);
   return c.json(serializeUser(user), 200);
