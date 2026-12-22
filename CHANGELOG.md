@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `PATCH /api/v1/users/:id` updates your own profile; updating another one requires the `admin` role.
+
 ### Added — Cosmos client login UI
 
 - New auth Zustand store (`stores/auth.store.ts`) with `localStorage` persistence (key `fenice.auth`), supporting `login`, `signup`, `logout`, token refresh, and a dev `pasteToken` backdoor that verifies the JWT against `/api/v1/users/me` before storing.

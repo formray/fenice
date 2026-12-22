@@ -9,6 +9,7 @@ import {
 import type { User } from '../schemas/user.schema.js';
 import type { UserDocument } from '../models/user.model.js';
 import { requireRole } from '../middleware/rbac.js';
+import { ForbiddenError } from '../utils/errors.js';
 import { buildUserFilter } from '../utils/query-builder.js';
 
 // Env type for routes that expect auth context
@@ -144,7 +145,7 @@ const updateUserRoute = createRoute({
   method: 'patch',
   path: '/users/{id}',
   tags: ['Users'],
-  summary: 'Update user by ID',
+  summary: 'Update your own profile, or any profile as admin',
   security: [{ Bearer: [] }],
   request: {
     params: z.object({
@@ -178,6 +179,14 @@ const updateUserRoute = createRoute({
     },
     401: {
       description: 'Not authenticated',
+      content: {
+        'application/json': {
+          schema: ErrorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description: 'Not your profile',
       content: {
         'application/json': {
           schema: ErrorResponseSchema,
@@ -278,6 +287,10 @@ userRouter.openapi(getUserRoute, async (c) => {
 
 userRouter.openapi(updateUserRoute, async (c) => {
   const { id } = c.req.valid('param');
+  const isAdmin = ['admin', 'superAdmin'].includes(c.get('role'));
+  if (id !== c.get('userId') && !isAdmin) {
+    throw new ForbiddenError('Insufficient permissions');
+  }
   const body = c.req.valid('json');
   const user = await userService.update(id, body);
   return c.json(serializeUser(user), 200);
