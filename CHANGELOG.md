@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — AI Builder is PR-only and has one kill switch
+
+- `BUILDER_ENABLED` is now enforced in `BuilderService`, so it covers the MCP tools `create_endpoint` and `modify_endpoint` as well as REST. When the Builder is off, both report `BUILDER_DISABLED`. Stored jobs stay readable.
+- **Breaking:** the `integrationMode` option is gone, along with direct commits and `POST /api/v1/builder/jobs/:id/rollback`. The Builder works only through pull requests (ADR-003). Sending `integrationMode`, with any value, is a validation error.
+- Jobs stored in direct mode stay readable and can be rejected, but approving one fails with `DIRECT_MODE_REMOVED`.
+- `BuilderService` validates job options for every caller, MCP included.
+- `AGENTS.md` rewritten against the current API.
+
 ### Added — Cosmos client login UI
 
 - New auth Zustand store (`stores/auth.store.ts`) with `localStorage` persistence (key `fenice.auth`), supporting `login`, `signup`, `logout`, token refresh, and a dev `pasteToken` backdoor that verifies the JWT against `/api/v1/users/me` before storing.

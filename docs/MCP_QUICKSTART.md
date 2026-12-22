@@ -107,6 +107,10 @@ curl -X POST http://localhost:3000/api/v1/mcp/rpc \
 | `modify_endpoint` | Same as above but the prompt is enriched with the target path/method.                                      |
 | `run_tests`       | Runs `npm run validate` (typecheck + lint + test) and returns per-step pass/fail with truncated output.    |
 
+`create_endpoint` and `modify_endpoint` need the AI Builder to be on
+(`BUILDER_ENABLED=true`). When it is off they return `isError: true` with
+`BUILDER_DISABLED`, and no job is created.
+
 ## Available resources
 
 - `fenice://docs/openapi` — full OpenAPI 3.1 JSON specification

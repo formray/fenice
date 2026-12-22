@@ -109,7 +109,9 @@ const builderJobSchema = new Schema<BuilderJobDocument>(
       includeModel: { type: Boolean, default: true },
       includeTests: { type: Boolean, default: true },
       taskType: { type: String, enum: TaskTypeEnum.options },
-      integrationMode: { type: String, enum: ['pr', 'direct'], default: 'pr' },
+      // Legacy, never written: lets approve() recognise jobs stored with the removed
+      // 'direct' mode. Hidden from API output by the toJSON transform below.
+      integrationMode: String,
     },
     plan: { type: planSchema, default: undefined },
     result: { type: jobResultSchema },
@@ -126,6 +128,8 @@ const builderJobSchema = new Schema<BuilderJobDocument>(
         ret['id'] = String(ret['_id']);
         delete ret['_id'];
         delete ret['__v'];
+        const options = ret['options'] as Record<string, unknown> | undefined;
+        delete options?.['integrationMode'];
         return ret;
       },
     },

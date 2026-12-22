@@ -12,7 +12,6 @@ import type { BuilderJobDocument } from '../models/builder-job.model.js';
 import type { WorldWsManager } from '../ws/world-manager.js';
 import { CursorPaginationSchema, ErrorResponseSchema } from '../schemas/common.schema.js';
 import { requireRole } from '../middleware/rbac.js';
-import { AppError } from '../utils/errors.js';
 
 type AuthEnv = {
   Variables: {
@@ -35,7 +34,7 @@ export function initBuilderService(wsManager: WorldWsManager): void {
   builderService = new BuilderService(wsManager);
 }
 
-/** Read-only accessor used by the MCP context provider. */
+/** Accessor used by the MCP context provider: same instance, same gate as REST. */
 export function getBuilderServiceForMcp(): BuilderService {
   return getBuilderService();
 }
@@ -54,13 +53,6 @@ function serializeJob(job: BuilderJobDocument): BuilderJob {
     createdAt: String(json['createdAt']),
     updatedAt: String(json['updatedAt']),
   };
-}
-
-function checkBuilderEnabled(): void {
-  const enabled = process.env['BUILDER_ENABLED'];
-  if (enabled !== 'true') {
-    throw new AppError(503, 'BUILDER_DISABLED', 'AI Builder is currently disabled');
-  }
 }
 
 // --- Route definitions ---
@@ -288,43 +280,6 @@ const rejectRoute = createRoute({
   },
 });
 
-const rollbackRoute = createRoute({
-  method: 'post',
-  path: '/builder/jobs/{id}/rollback',
-  tags: ['Builder'],
-  summary: 'Rollback a direct-mode builder job (git revert)',
-  security: [{ Bearer: [] }],
-  request: {
-    params: z.object({ id: z.string().min(1) }),
-  },
-  responses: {
-    200: {
-      description: 'Job rolled back',
-      content: { 'application/json': { schema: z.object({ status: z.literal('rolled_back') }) } },
-    },
-    400: {
-      description: 'Invalid state or not a direct-mode job',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    401: {
-      description: 'Not authenticated',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    403: {
-      description: 'Forbidden',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'Job not found',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    503: {
-      description: 'Builder disabled',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-  },
-});
-
 // --- Router ---
 
 export const builderRouter = new OpenAPIHono<AuthEnv>();
@@ -334,10 +289,8 @@ builderRouter.post('/builder/generate', requireRole('admin'));
 builderRouter.get('/builder/jobs', requireRole('admin'));
 builderRouter.post('/builder/jobs/:id/approve', requireRole('admin'));
 builderRouter.post('/builder/jobs/:id/reject', requireRole('admin'));
-builderRouter.post('/builder/jobs/:id/rollback', requireRole('admin'));
 
 builderRouter.openapi(generateRoute, async (c) => {
-  checkBuilderEnabled();
   const body = c.req.valid('json');
   const userId = c.get('userId');
   const job = await getBuilderService().generate(body.prompt, userId, body.options);
@@ -374,7 +327,6 @@ builderRouter.openapi(listJobsRoute, async (c) => {
 });
 
 builderRouter.openapi(approveRoute, async (c) => {
-  checkBuilderEnabled();
   const { id } = c.req.valid('param');
   const { plan } = c.req.valid('json');
   await getBuilderService().approve(id, plan);
@@ -382,15 +334,7 @@ builderRouter.openapi(approveRoute, async (c) => {
 });
 
 builderRouter.openapi(rejectRoute, async (c) => {
-  checkBuilderEnabled();
   const { id } = c.req.valid('param');
   await getBuilderService().reject(id);
   return c.json({ status: 'rejected' as const }, 200);
-});
-
-builderRouter.openapi(rollbackRoute, async (c) => {
-  checkBuilderEnabled();
-  const { id } = c.req.valid('param');
-  await getBuilderService().rollback(id);
-  return c.json({ status: 'rolled_back' as const }, 200);
 });

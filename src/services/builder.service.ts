@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { BuilderJobModel, type BuilderJobDocument } from '../models/builder-job.model.js';
+import { BuilderOptionsSchema } from '../schemas/builder.schema.js';
 import type { BuilderOptions, BuilderJobStatus, BuilderPlan } from '../schemas/builder.schema.js';
 import type { PaginatedResponse } from '../schemas/common.schema.js';
 import { NotFoundError, AppError } from '../utils/errors.js';
@@ -21,10 +22,8 @@ import {
   createWorktree,
   createDraftWorktree,
   commitInWorktree,
-  commitToMain,
   pushFromWorktree,
   removeWorktree,
-  revertCommit,
 } from './builder/git-ops.js';
 import { createPullRequest } from './builder/github-pr.js';
 import {
@@ -54,6 +53,34 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
+/**
+ * The Builder kill switch. Every method that starts, resumes or changes a job calls this
+ * first, so REST, MCP and any future entry point share the same gate. Reads stay available.
+ */
+function assertBuilderEnabled(): void {
+  if (process.env['BUILDER_ENABLED'] !== 'true') {
+    throw new AppError(503, 'BUILDER_DISABLED', 'AI Builder is currently disabled');
+  }
+}
+
+/** MCP arguments reach the service unvalidated, so options are checked here for every caller. */
+function parseOptions(options: unknown): BuilderOptions {
+  const parsed = BuilderOptionsSchema.safeParse(options ?? {});
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => ({
+      field: ['options', ...issue.path].join('.'),
+      message: issue.message,
+    }));
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      `Invalid builder options: ${details.map((d) => d.message).join('; ')}`,
+      details
+    );
+  }
+  return parsed.data;
+}
+
 export class BuilderService {
   private readonly notifier: BuilderWorldNotifier | null;
 
@@ -66,11 +93,14 @@ export class BuilderService {
     userId: string,
     options?: BuilderOptions
   ): Promise<BuilderJobDocument> {
+    assertBuilderEnabled();
+    const jobOptions = parseOptions(options);
+
     const job = await BuilderJobModel.create({
       prompt,
       userId,
       status: 'queued',
-      options: options ?? { dryRun: false, includeModel: true, includeTests: true },
+      options: jobOptions,
     });
 
     void this.executePlanning(job._id.toString(), prompt);
@@ -134,6 +164,7 @@ export class BuilderService {
   }
 
   async approve(jobId: string, plan: BuilderPlan): Promise<void> {
+    assertBuilderEnabled();
     const job = await BuilderJobModel.findById(jobId);
     if (!job) throw new NotFoundError('Builder job not found');
     if (job.status !== 'plan_ready') {
@@ -144,6 +175,15 @@ export class BuilderService {
       );
     }
 
+    // Jobs stored before the Builder became PR-only (ADR-003)
+    if (job.get('options.integrationMode') === 'direct') {
+      throw new AppError(
+        400,
+        'DIRECT_MODE_REMOVED',
+        'This job was created in direct mode, which no longer exists. Reject it and submit the prompt again to get a pull request.'
+      );
+    }
+
     await BuilderJobModel.findByIdAndUpdate(jobId, { plan, status: 'reading_context' });
     this.notifier?.emitProgress(jobId, 'reading_context');
 
@@ -151,6 +191,7 @@ export class BuilderService {
   }
 
   async reject(jobId: string): Promise<void> {
+    assertBuilderEnabled();
     const job = await BuilderJobModel.findById(jobId);
     if (!job) throw new NotFoundError('Builder job not found');
     if (job.status !== 'plan_ready') {
@@ -163,34 +204,6 @@ export class BuilderService {
 
     await this.updateStatus(jobId, 'rejected');
     this.notifier?.emitProgress(jobId, 'rejected');
-  }
-
-  async rollback(jobId: string): Promise<void> {
-    const job = await BuilderJobModel.findById(jobId);
-    if (!job) throw new NotFoundError('Builder job not found');
-    if (job.status !== 'completed') {
-      throw new AppError(
-        400,
-        'INVALID_STATE',
-        `Job is in '${job.status}' state, expected 'completed'`
-      );
-    }
-
-    const result = job.result as Record<string, unknown> | undefined;
-    const commitHash = result?.['commitHash'] as string | undefined;
-    if (!commitHash) {
-      throw new AppError(
-        400,
-        'NOT_DIRECT_MODE',
-        'Cannot rollback PR-mode jobs. Close the PR instead.'
-      );
-    }
-
-    const projectRoot = this.getProjectRoot();
-    await revertCommit(projectRoot, commitHash);
-    await this.updateStatus(jobId, 'rolled_back');
-    this.notifier?.emitProgress(jobId, 'rolled_back');
-    logger.info({ jobId, commitHash }, 'Job rolled back');
   }
 
   private async updateStatus(
@@ -301,7 +314,6 @@ export class BuilderService {
     options?: BuilderOptions
   ): Promise<void> {
     const isDryRun = options?.dryRun === true;
-    const isDirectMode = options?.integrationMode === 'direct';
     let currentStep: BuilderJobStatus = 'reading_context';
 
     try {
@@ -565,66 +577,37 @@ export class BuilderService {
           return;
         }
 
-        if (isDirectMode) {
-          // Direct mode: write files to projectRoot and commit on main
-          currentStep = 'committing';
-          await this.updateStatus(jobId, currentStep);
-          this.notifier?.emitProgress(jobId, currentStep);
+        // Step 5: Push the branch and open the PR — the only way generated code leaves the worktree
+        currentStep = 'creating_pr';
+        await this.updateStatus(jobId, currentStep);
+        this.notifier?.emitProgress(jobId, currentStep);
+        const github = await this.getGitHubConfig();
+        await pushFromWorktree(wtPath, branch);
+        const pr = await createPullRequest(
+          branch,
+          prompt,
+          currentFiles,
+          jobId,
+          true,
+          github.token,
+          github.owner,
+          github.repo
+        );
+        logger.info({ jobId, prUrl: pr.prUrl, prNumber: pr.prNumber }, 'PR created');
 
-          // Write files to the real project root (triggers tsx watch reload)
-          await writeGeneratedFiles(projectRoot, currentFiles);
-          const commitHash = await commitToMain(
-            projectRoot,
-            jobId,
-            prompt,
-            currentFiles.map((f) => f.path)
-          );
-          logger.info({ jobId, commitHash }, 'Direct mode: committed to main');
-
-          await this.updateStatus(jobId, 'completed', {
-            result: {
-              files: currentFiles,
-              commitHash,
-              validationPassed: true,
-              tokenUsage: { inputTokens: totalTokens.input, outputTokens: totalTokens.output },
-            },
-          });
-
-          this.notifier?.emitSyntheticDeltas(jobId, currentFiles);
-          this.notifier?.emitProgress(jobId, 'completed');
-        } else {
-          // PR mode (existing behavior)
-          currentStep = 'creating_pr';
-          await this.updateStatus(jobId, currentStep);
-          this.notifier?.emitProgress(jobId, currentStep);
-          const github = await this.getGitHubConfig();
-          await pushFromWorktree(wtPath, branch);
-          const pr = await createPullRequest(
+        await this.updateStatus(jobId, 'completed', {
+          result: {
+            files: currentFiles,
+            prUrl: pr.prUrl,
+            prNumber: pr.prNumber,
             branch,
-            prompt,
-            currentFiles,
-            jobId,
-            true,
-            github.token,
-            github.owner,
-            github.repo
-          );
-          logger.info({ jobId, prUrl: pr.prUrl, prNumber: pr.prNumber }, 'PR created');
+            validationPassed: true,
+            tokenUsage: { inputTokens: totalTokens.input, outputTokens: totalTokens.output },
+          },
+        });
 
-          await this.updateStatus(jobId, 'completed', {
-            result: {
-              files: currentFiles,
-              prUrl: pr.prUrl,
-              prNumber: pr.prNumber,
-              branch,
-              validationPassed: true,
-              tokenUsage: { inputTokens: totalTokens.input, outputTokens: totalTokens.output },
-            },
-          });
-
-          this.notifier?.emitSyntheticDeltas(jobId, currentFiles);
-          this.notifier?.emitProgress(jobId, 'completed');
-        }
+        this.notifier?.emitSyntheticDeltas(jobId, currentFiles);
+        this.notifier?.emitProgress(jobId, 'completed');
       } finally {
         // Always clean up the worktree — main checkout is never touched
         await removeWorktree(projectRoot, wtPath, branch);

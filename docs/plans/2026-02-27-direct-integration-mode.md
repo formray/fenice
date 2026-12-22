@@ -1,5 +1,8 @@
 # Direct Integration Mode — Implementation Plan
 
+> **Superseded (December 2026):** direct mode and rollback were removed. The Builder works only
+> through pull requests, as [ADR-003](../3d-world/adr/ADR-003-AI-Builder-Safety.md) says.
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Add `integrationMode: "direct"` to the builder so generated code is committed directly to main, tsx watch reloads, and endpoints appear live — with rollback via git revert.

@@ -3,6 +3,7 @@
  * Mirrors backend Zod schemas in src/schemas/builder.schema.ts.
  */
 
+// 'committing' and 'rolled_back' only appear on jobs stored before the Builder became PR-only.
 export type BuilderJobStatus =
   | 'queued'
   | 'planning'
@@ -18,8 +19,6 @@ export type BuilderJobStatus =
   | 'rolled_back'
   | 'failed'
   | 'rejected';
-
-export type IntegrationMode = 'pr' | 'direct';
 
 export type TaskType =
   | 'new-resource'
@@ -52,7 +51,6 @@ export interface BuilderJobResult {
   prNumber?: number | undefined;
   branch?: string | undefined;
   commitHash?: string | undefined;
-  integrationMode?: IntegrationMode | undefined;
   validationPassed?: boolean | undefined;
   validationErrors?: string[] | undefined;
   tokenUsage?: { inputTokens: number; outputTokens: number } | undefined;
