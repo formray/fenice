@@ -66,7 +66,7 @@ See [QUICKSTART.md](QUICKSTART.md) for a detailed walkthrough.
 | POST   | `/api/v1/auth/reset-password`     | No    | Reset password with token           |
 | GET    | `/api/v1/users`                   | Admin | List users (paginated, searchable)  |
 | GET    | `/api/v1/users/me`                | Yes   | Get current user profile            |
-| GET    | `/api/v1/users/:id`               | Yes   | Get user by ID                      |
+| GET    | `/api/v1/users/:id`               | Yes   | Own profile, any if admin           |
 | PATCH  | `/api/v1/users/:id`               | Yes   | Update user profile                 |
 | DELETE | `/api/v1/users/:id`               | Admin | Delete user                         |
 | POST   | `/api/v1/upload/init`             | Yes   | Initiate chunked upload             |

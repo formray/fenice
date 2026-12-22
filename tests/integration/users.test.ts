@@ -89,11 +89,48 @@ describe('User CRUD routes', () => {
     });
   });
 
+  describe('GET /api/v1/users', () => {
+    it.each(['user', 'vendor', 'client', 'agent', 'employee', 'unknown', ''])(
+      'returns 403 when the role is "%s"',
+      async (role) => {
+        const res = await createTestApp(role).request('/api/v1/users');
+
+        expect(res.status).toBe(403);
+        expect(mockFind).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['admin', 'superAdmin'])('lets %s list users', async (role) => {
+      const res = await createTestApp(role).request('/api/v1/users');
+
+      expect(res.status).toBe(200);
+      expect(mockFind).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('GET /api/v1/users/:id', () => {
+    it('returns your own profile', async () => {
+      mockFindById.mockResolvedValueOnce(mockUserDoc);
+
+      const res = await createTestApp().request('/api/v1/users/user-id-123');
+
+      expect(res.status).toBe(200);
+    });
+
+    it.each(['user', 'vendor', 'client', 'agent', 'employee', 'unknown', ''])(
+      'returns 403 for another profile when the role is "%s"',
+      async (role) => {
+        const res = await createTestApp(role).request('/api/v1/users/user-id-456');
+
+        expect(res.status).toBe(403);
+        expect(mockFindById).not.toHaveBeenCalled();
+      }
+    );
+
     it('returns 200 with user data when found', async () => {
       mockFindById.mockResolvedValueOnce(mockUserDoc);
 
-      const app = createTestApp();
+      const app = createTestApp('admin');
       const res = await app.request('/api/v1/users/user-id-456');
 
       expect(res.status).toBe(200);
@@ -105,7 +142,7 @@ describe('User CRUD routes', () => {
     it('returns 404 when user is not found', async () => {
       mockFindById.mockResolvedValueOnce(null);
 
-      const app = createTestApp();
+      const app = createTestApp('admin');
       const res = await app.request('/api/v1/users/nonexistent-id');
 
       expect(res.status).toBe(404);

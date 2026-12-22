@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — user data is visible only to its owner and admins
+
+- **Breaking:** `GET /api/v1/users` now requires the `admin` role, as the README already said. `GET /api/v1/users/:id` returns only your own profile unless you are an admin. Before, any logged-in account could read everyone's email.
+
 ### Changed — AI Builder is PR-only and has one kill switch
 
 - `BUILDER_ENABLED` is now enforced in `BuilderService`, so it covers the MCP tools `create_endpoint` and `modify_endpoint` as well as REST. When the Builder is off, both report `BUILDER_DISABLED`. Stored jobs stay readable.
