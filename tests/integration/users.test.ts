@@ -140,6 +140,33 @@ describe('User CRUD routes', () => {
         { new: true, runValidators: true }
       );
     });
+
+    const patchOther = (role: string) =>
+      createTestApp(role).request('/api/v1/users/another-user-id', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: 'Updated Name' }),
+      });
+
+    it.each(['user', 'vendor', 'client', 'agent', 'employee', 'unknown', ''])(
+      'returns 403 for another profile when the role is "%s"',
+      async (role) => {
+        const res = await patchOther(role);
+
+        expect(res.status).toBe(403);
+        expect((await res.json()).error.code).toBe('FORBIDDEN');
+        expect(mockFindByIdAndUpdate).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['admin', 'superAdmin'])('lets %s update another profile', async (role) => {
+      mockFindByIdAndUpdate.mockResolvedValueOnce(mockUserDoc);
+
+      const res = await patchOther(role);
+
+      expect(res.status).toBe(200);
+      expect(mockFindByIdAndUpdate).toHaveBeenCalledOnce();
+    });
   });
 
   describe('DELETE /api/v1/users/:id', () => {
